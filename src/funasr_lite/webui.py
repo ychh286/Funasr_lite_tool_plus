@@ -328,7 +328,7 @@ def main() -> None:
         start_btn = gr.Button("Start transcription", variant="primary")
 
         gr.Markdown("## Text preview")
-        preview = gr.Textbox(lines=18, interactive=False, show_copy_button=True)
+        preview = gr.Textbox(lines=18, interactive=False,)
 
         with gr.Row():
             download = gr.File(label="Download")
