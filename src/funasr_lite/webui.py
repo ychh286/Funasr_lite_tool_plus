@@ -10,6 +10,16 @@ from dataclasses import asdict
 
 import gradio as gr
 
+import os
+import sys
+os.environ.setdefault("PYTHONUTF8", "1")
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 from .config import (
     DEFAULT_SCENARIO,
     MODEL_PRESETS,
@@ -45,13 +55,16 @@ def _as_path_list(files: Any) -> List[Path]:
             paths.append(Path(f))
             continue
         # Gradio FileData-like
-        name = getattr(f, "name", None)
-        if name:
-            paths.append(Path(str(name)))
+        # In newer Gradio versions, Files/UploadButton returns FileData objects.
+        # The actual temporary file path is typically in `.path`, while `.name`
+        # may be the original filename.
+        path_like = getattr(f, "path", None) or getattr(f, "name", None)
+        if path_like:
+            paths.append(Path(str(path_like)))
             continue
         # Dict payload
         if isinstance(f, dict):
-            for k in ("path", "name", "orig_name"):
+            for k in ("path", "name"):
                 if k in f and f[k]:
                     paths.append(Path(str(f[k])))
                     break
@@ -166,15 +179,26 @@ def _run_batch(
 
         try:
             r: TranscribeResult = transcribe_file(
-                audio_path=p,
+                wav_path=str(p),
                 model_cfg=model_cfg,
                 decode_cfg=decode_cfg,
                 output_cfg=output_cfg,
                 obs_cfg=obs_cfg,
             )
         except Exception as e:
-            meta["results"].append({"file": p.name, "ok": False, "error": str(e)})
-            preview_parts.append(f"## {p.name}\n\n[ERROR] {e}\n")
+            err_type = type(e).__name__
+            err_msg = (str(e) or "").strip()
+            if not err_msg:
+                # Some exceptions have an empty string representation on Windows
+                err_msg = repr(e)
+            err = f"{err_type}: {err_msg}"
+            # Older revisions used `verbose_meta`. Current config is `verbose`.
+            if getattr(obs_cfg, "verbose", False):
+                import traceback
+                err += "\n" + traceback.format_exc()
+
+            meta["results"].append({"file": p.name, "ok": False, "error": err})
+            preview_parts.append(f"## {p.name}\n\n[ERROR] {err}\n")
             continue
 
         text = postprocess_text(r.text)
@@ -328,7 +352,8 @@ def main() -> None:
         start_btn = gr.Button("Start transcription", variant="primary")
 
         gr.Markdown("## Text preview")
-        preview = gr.Textbox(lines=18, interactive=False,)
+        # `show_copy_button` is not supported in some Gradio versions (e.g., 6.3.0).
+        preview = gr.Textbox(lines=18, interactive=False)
 
         with gr.Row():
             download = gr.File(label="Download")

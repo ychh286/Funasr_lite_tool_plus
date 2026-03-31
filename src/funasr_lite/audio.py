@@ -29,7 +29,7 @@ def ensure_wav_16k_mono(src: Path) -> Path:
 
     tmp_wav = Path(tempfile.gettempdir()) / f"{src.stem}_16k_mono.wav"
     cmd = ["ffmpeg", "-y", "-i", str(src), "-ac", "1", "-ar", "16000", "-vn", str(tmp_wav)]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if p.returncode != 0:
         err = (p.stderr or "").strip()
         err = err[-1500:] if len(err) > 1500 else err

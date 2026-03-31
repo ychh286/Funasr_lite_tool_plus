@@ -20,17 +20,28 @@ _MODEL_CACHE: Dict[tuple, AutoModel] = {}
 
 
 def _filter_kwargs_for_callable(callable_obj: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Only keep kwargs that are accepted by callable_obj's signature.
+    """Filter kwargs based on a callable's signature, but be conservative.
 
-    This prevents breaking when FunASR changes parameter names across versions.
+    Rationale:
+    - FunASR APIs evolve; filtering can avoid unexpected keyword errors.
+    - However, many FunASR entrypoints accept **kwargs, and (importantly) some
+      class signatures are not introspectable via ``inspect.signature(Class)``.
+      Over-filtering can silently drop required fields (e.g., ``model``), causing
+      downstream assertion errors.
     """
 
     try:
-        sig = inspect.signature(callable_obj)
+        target = callable_obj.__init__ if inspect.isclass(callable_obj) else callable_obj
+        sig = inspect.signature(target)
+
+        # If the callable accepts **kwargs, do NOT filter (pipelines often rely on this).
+        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+            return dict(kwargs)
+
         allowed = set(sig.parameters.keys())
+        allowed.discard("self")
         return {k: v for k, v in kwargs.items() if k in allowed}
     except Exception:
-        # Fallback: best effort (FunASR will raise if incompatible)
         return dict(kwargs)
 
 
@@ -161,13 +172,41 @@ def _extract_text(generate_result: Any) -> str:
 
 
 def transcribe_file(
-    wav_path: str,
+    wav_path: str | None,
     model_cfg: ModelConfig,
     decode_cfg: DecodeConfig,
     output_cfg: OutputConfig,
     obs_cfg: ObsConfig,
+    *,
+    # Compat alias: some callers (WebUI/CLI) historically used `audio_path=`.
+    audio_path: str | None = None,
 ) -> TranscribeResult:
-    """Transcribe one audio file path."""
+    """Transcribe one audio file path.
+
+    Note:
+        Prefer passing the file path as the first positional argument.
+        `audio_path=` is accepted as an alias for compatibility.
+    """
+    if wav_path is None and audio_path is not None:
+        wav_path = audio_path
+    if wav_path is None:
+        raise ValueError("Missing audio file path: provide wav_path (positional) or audio_path=...")
+
+    # FunASR models generally expect a decodable audio file. Many common sources
+    # (e.g., yt-dlp outputs) are .m4a/.mp4 which `soundfile` cannot read.
+    # Convert non-wav inputs to 16k mono wav via ffmpeg.
+    try:
+        from pathlib import Path
+
+        p = Path(wav_path)
+        if p.suffix.lower() != ".wav":
+            from .audio import ensure_wav_16k_mono
+
+            wav_path = str(ensure_wav_16k_mono(p))
+    except Exception:
+        # If conversion fails, fall back to the original path and let downstream
+        # raise a more informative error.
+        pass
 
     overall_t0 = time.perf_counter()
 

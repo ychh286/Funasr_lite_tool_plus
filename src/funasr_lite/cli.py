@@ -183,10 +183,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"Input not found: {inp}")
 
     result = transcribe_file(
-        audio_path=inp,
+        wav_path=str(inp),
         model_cfg=model_cfg,
         decode_cfg=decode_cfg,
-        out_cfg=out_cfg,
+        output_cfg=out_cfg,
         obs_cfg=obs_cfg,
     )
 
